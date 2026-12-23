@@ -1,101 +1,103 @@
-# Qwen4-35B-A3B numa GTX 1660 (6 GB)
+# Qwen4-35B-A3B on a GTX 1660 (6 GB)
 
-Um script (`qwen4-unsloth-v2.sh`) que sobe o **Qwen4-35B-A3B** no `llama-server` (llama.cpp, imagem Docker CUDA) numa placa de **6 GB de VRAM** com **31 GB de RAM**, expondo uma API compatível com OpenAI em `http://localhost:8080/v1`.
+🇺🇸 **English** · 🇧🇷 [Português](README.pt-BR.md)
 
-O modelo tem 35B de parâmetros, mas é MoE com ~3B ativos por token. Por isso ele cabe: as camadas de atenção e parte dos experts ficam na GPU, o resto dos experts fica na RAM, e a geração chega a **~20 tokens/s** com **100k de contexto**.
+A single script (`qwen4-unsloth-v2.sh`) that runs **Qwen4-35B-A3B** on `llama-server` (llama.cpp, CUDA Docker image) on a **6 GB VRAM** card with **31 GB of RAM**, and exposes an OpenAI-compatible API at `http://localhost:8080/v1`.
 
-> Todos os números abaixo foram medidos na máquina de teste (dez/2026). Em outra máquina, use como ponto de partida, não como garantia.
+The model has 35B parameters, but it is a MoE with only ~3B active per token. That is why it fits: the attention layers and some of the experts stay on the GPU, the remaining experts stay in system RAM, and generation reaches **~20 tokens/s** with a **100k context**.
+
+> All numbers below were measured on the test machine (Dec 2026). On other hardware, treat them as a starting point, not a guarantee.
 
 ---
 
-## Sumário
+## Contents
 
-- [Resultado em uma tabela](#resultado-em-uma-tabela)
-- [Máquina de teste](#máquina-de-teste)
-- [Como ele cabe em 6 GB](#como-ele-cabe-em-6-gb)
-- [Requisitos](#requisitos)
-- [Uso rápido](#uso-rápido)
-- [Variáveis de configuração](#variáveis-de-configuração)
-- [Quants disponíveis](#quants-disponíveis)
-- [Parâmetros passados ao llama-server](#parâmetros-passados-ao-llama-server)
+- [Results at a glance](#results-at-a-glance)
+- [Test machine](#test-machine)
+- [How it fits in 6 GB](#how-it-fits-in-6-gb)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Configuration variables](#configuration-variables)
+- [Available quants](#available-quants)
+- [llama-server arguments](#llama-server-arguments)
 - [Benchmarks](#benchmarks)
-- [Testando a API](#testando-a-api)
-- [Problemas comuns](#problemas-comuns)
+- [Testing the API](#testing-the-api)
+- [Troubleshooting](#troubleshooting)
 
 ---
 
-## Resultado em uma tabela
+## Results at a glance
 
-| | Valor (padrão do script) |
+| | Value (script defaults) |
 |---|---|
-| Modelo | `unsloth/Qwen4-35B-A3B-GGUF`, quant **UD-IQ2_XXS** (23,4 GB, 2 shards) |
-| Contexto | **102 400 tokens** (100k) |
-| Geração (decode) | **20,4 tokens/s** |
-| Prefill (prompt de ~3k tokens) | **~237–240 tokens/s** |
-| Prompt cheio de 100k | ~22 min de prefill |
-| VRAM no pico | **5 646 MiB** de 6 144 MiB (~500 MiB de folga) |
-| Experts MoE na CPU | `--n-cpu-moe 36` |
-| KV cache | `q8_0` (K e V), ~1,8 GB em 100k |
-| Threads | `-t 4` (geração) / `-tb 8` (prompt) |
+| Model | `unsloth/Qwen4-35B-A3B-GGUF`, quant **UD-IQ2_XXS** (23.4 GB, 2 shards) |
+| Context | **102,400 tokens** (100k) |
+| Generation (decode) | **20.4 tokens/s** |
+| Prefill (~3k-token prompt) | **~237–240 tokens/s** |
+| Full 100k prompt | ~22 min of prefill |
+| Peak VRAM | **5,646 MiB** of 6,144 MiB (~500 MiB headroom) |
+| MoE experts on CPU | `--n-cpu-moe 36` |
+| KV cache | `q8_0` (K and V), ~1.8 GB at 100k |
+| Threads | `-t 4` (generation) / `-tb 8` (prompt) |
 
 ---
 
-## Máquina de teste
+## Test machine
 
-| Componente | Configuração |
+| Component | Configuration |
 |---|---|
-| **GPU** | NVIDIA GeForce **GTX 1660**, 6 144 MiB, Turing (compute 7.5), PCIe 3.0 x16, limite de 130 W |
+| **GPU** | NVIDIA GeForce **GTX 1660**, 6,144 MiB, Turing (compute 7.5), PCIe 3.0 x16, 130 W power limit |
 | **Driver / CUDA** | NVIDIA 595.112.07, CUDA 13.2 |
-| **CPU** | AMD **Ryzen 5 3350G**: 4 núcleos / 8 threads, 1,4–3,6 GHz, 4 MiB de L3 |
-| **Placa-mãe** | ASUS PRIME A320M-K/BR |
-| **RAM** | **31 GiB** utilizáveis, **sem swap** |
-| **Armazenamento (modelos)** | NVMe Kingston SNV2S 1 TB (onde ficam os `.gguf`) |
-| **Armazenamento (sistema)** | SSD SATA Pichau PG256X 256 GB |
-| **SO** | Linux Mint 22.1, kernel 6.8.0-163-generic |
+| **CPU** | AMD **Ryzen 5 3350G**: 4 cores / 8 threads, 1.4–3.6 GHz, 4 MiB L3 |
+| **Motherboard** | ASUS PRIME A320M-K/BR |
+| **RAM** | **31 GiB** usable, **no swap** |
+| **Storage (models)** | Kingston SNV2S 1 TB NVMe (holds the `.gguf` files) |
+| **Storage (system)** | Pichau PG256X 256 GB SATA SSD |
+| **OS** | Linux Mint 22.1, kernel 6.8.0-163-generic |
 | **Docker** | 29.10.2 |
 | **NVIDIA Container Toolkit** | 1.20.3 |
-| **Imagem** | `ghcr.io/ggml-org/llama.cpp:server-cuda` (build de 2026-12-09) |
+| **Image** | `ghcr.io/ggml-org/llama.cpp:server-cuda` (built 2026-12-09) |
 
-> **1660 ou 1660 Super?** O `nvidia-smi` da máquina de teste identifica a placa como **GTX 1660** (device id `0x2184`). A 1660 Super tem os mesmos 6 GB e a mesma arquitetura Turing, só que com GDDR6, mais rápida. O script roda igual nas duas, e na Super o prefill e a parte da GPU devem sair um pouco mais rápidos.
+> **1660 or 1660 Super?** On the test machine, `nvidia-smi` reports the card as a **GTX 1660** (device id `0x2184`). The 1660 Super has the same 6 GB and the same Turing architecture, but with faster GDDR6. The script runs the same on both, and on the Super the prefill and the GPU-side work should be a little faster.
 
 ---
 
-## Como ele cabe em 6 GB
+## How it fits in 6 GB
 
 ```
 ┌──────────────── GPU (6 GB) ────────────────┐   ┌────────────── RAM (31 GB) ──────────────┐
-│ • todas as camadas (-ngl 99): atenção,     │   │ • experts MoE de 36 camadas             │
-│   normas, embeddings, roteador             │   │   (--n-cpu-moe 36), lidos por mmap      │
-│ • experts MoE das camadas restantes        │   │ • cache de prompt (--cache-ram 4096)    │
-│ • KV cache q8_0 (~1,8 GB em 100k)          │   │                                         │
-│ • buffer de computação (-ub 2048)          │   │                                         │
+│ • every layer (-ngl 99): attention,        │   │ • MoE experts of 36 layers              │
+│   norms, embeddings, router                │   │   (--n-cpu-moe 36), read via mmap       │
+│ • MoE experts of the remaining layers      │   │ • prompt cache (--cache-ram 4096)       │
+│ • q8_0 KV cache (~1.8 GB at 100k)          │   │                                         │
+│ • compute buffer (-ub 2048)                │   │                                         │
 └────────────────────────────────────────────┘   └─────────────────────────────────────────┘
 ```
 
-1. **MoE com poucos parâmetros ativos.** Cada token só usa ~3B dos 35B. Os experts que ficam na CPU são lidos da RAM, mas só os escolhidos pelo roteador, então a CPU dá conta.
-2. **`--n-cpu-moe`** decide quantas camadas mantêm os experts na CPU. Quanto menor o número, mais experts vão para a GPU e mais rápida fica a geração, até estourar a VRAM. Em 100k, **36** é o mínimo que funciona: com **35** dá OOM no warm-up.
-3. **Atenção híbrida.** Só 1 em cada 4 camadas tem atenção completa, então o KV cache custa ~17–22 MiB por 1k tokens. Com `q8_0` + flash attention, 100k ocupam ~1,8 GB.
-4. **Quants UD (Unsloth Dynamic).** O repo oficial (ggml-org) só tem Q2_K / Q4_K_M / Q8_0, entre 33 e 49 GB por causa da tabela PLE. Os UD-* da Unsloth comprimem a PLE junto e descem para 21–28 GB, o que cabe nos 31 GB de RAM.
+1. **MoE with few active parameters.** Each token only uses ~3B of the 35B. The experts on the CPU are read from RAM, but only the ones the router picks, so the CPU keeps up.
+2. **`--n-cpu-moe`** sets how many layers keep their experts on the CPU. The lower the number, the more experts move to the GPU and the faster generation gets, until VRAM runs out. At 100k, **36** is the lowest value that works: **35** runs out of memory during warm-up.
+3. **Hybrid attention.** Only 1 in 4 layers has full attention, so the KV cache costs ~17–22 MiB per 1k tokens. With `q8_0` plus flash attention, 100k takes ~1.8 GB.
+4. **UD (Unsloth Dynamic) quants.** The official ggml-org repo only ships Q2_K / Q4_K_M / Q8_0, which are 33–49 GB because of the PLE table. Unsloth's UD-* quants compress the PLE too and go down to 21–28 GB, which fits in 31 GB of RAM.
 
-### Por que a v2 usa 100k e não 147k
+### Why v2 uses 100k instead of 147k
 
-A v1 usava 147 456 de contexto. A v2 desceu para 102 400 porque:
+v1 used a context of 147,456. v2 dropped to 102,400 because:
 
-- o prefill cresce de forma quadrática com o contexto: um prompt cheio caiu de **~41 min (147k)** para **~22 min (100k)**;
-- isso libera **~1,1 GB de VRAM**, que agora cabe 6 camadas de experts na GPU (`--n-cpu-moe` 42 → 36);
-- a geração subiu de **18,2 para 20,4 t/s (+11%)**.
+- prefill grows quadratically with context: a full prompt went from **~41 min (147k)** to **~22 min (100k)**;
+- it frees **~1.1 GB of VRAM**, which now holds 6 layers of experts on the GPU (`--n-cpu-moe` 42 → 36);
+- generation went from **18.2 to 20.4 t/s (+11%)**.
 
 ---
 
-## Requisitos
+## Requirements
 
-- Linux com driver NVIDIA e **NVIDIA Container Toolkit** (`docker run --gpus all` funcionando)
+- Linux with the NVIDIA driver and the **NVIDIA Container Toolkit** (`docker run --gpus all` must work)
 - Docker
-- `curl` (o download do modelo é por curl, sem `huggingface-cli`)
-- **~25 GB de RAM livre** para o quant padrão (o script avisa se faltar)
-- **~24 GB de disco** para o UD-IQ2_XXS
+- `curl` (the model is downloaded with curl, no `huggingface-cli` needed)
+- **~25 GB of free RAM** for the default quant (the script warns you if there is less)
+- **~24 GB of disk** for UD-IQ2_XXS
 
-Teste rápido da GPU no Docker:
+Quick check that the GPU works in Docker:
 
 ```bash
 docker run --rm --gpus all nvidia/cuda:12.9.0-base-ubuntu24.04 nvidia-smi
@@ -103,150 +105,152 @@ docker run --rm --gpus all nvidia/cuda:12.9.0-base-ubuntu24.04 nvidia-smi
 
 ---
 
-## Uso rápido
+## Quick start
 
 ```bash
 git clone https://github.com/MarcelGFranca/qwen4-1660-super.git
 cd qwen4-1660-super
 chmod +x qwen4-unsloth-v2.sh
 
-# aponte para onde quer guardar os modelos (o padrão é $HOME/ai_models)
+# point it to where you want the models (the default is $HOME/ai_models)
 MODEL_DIR=/path/to/models ./qwen4-unsloth-v2.sh
 ```
 
-Na primeira vez ele:
+On the first run it:
 
-1. baixa os 2 shards do quant escolhido do Hugging Face, retomando o download se cair;
-2. confere a RAM disponível;
-3. baixa a imagem `llama.cpp:server-cuda` se ela não existir;
-4. sobe o container `qwen4-unsloth` na porta 8080.
+1. downloads both shards of the chosen quant from Hugging Face, resuming if the download drops;
+2. checks the available RAM;
+3. pulls the `llama.cpp:server-cuda` image if it is missing;
+4. starts the `qwen4-unsloth` container on port 8080.
 
-Outros exemplos:
+More examples:
 
 ```bash
-./qwen4-unsloth-v2.sh --help                         # mostra o cabeçalho com toda a documentação
-QUANT=UD-Q2_K_XL ./qwen4-unsloth-v2.sh               # mais qualidade (feche o resto)
-CTX=65536 ./qwen4-unsloth-v2.sh                      # menos contexto, mais folga de VRAM
-CTX=122880 N_CPU_MOE=37 ./qwen4-unsloth-v2.sh        # 120k de contexto
-N_CPU_MOE=40 ./qwen4-unsloth-v2.sh                   # mais seguro, alivia a GPU
-DRAFTER=1 ./qwen4-unsloth-v2.sh                      # + decodificação especulativa MTP
-AUTO_DOWNLOAD=0 ./qwen4-unsloth-v2.sh                # não baixa nada, só avisa o que falta
-PORT=8090 ./qwen4-unsloth-v2.sh                      # outra porta
+./qwen4-unsloth-v2.sh --help                         # prints the header with the full docs
+QUANT=UD-Q2_K_XL ./qwen4-unsloth-v2.sh               # higher quality (close everything else)
+CTX=65536 ./qwen4-unsloth-v2.sh                      # less context, more VRAM headroom
+CTX=122880 N_CPU_MOE=37 ./qwen4-unsloth-v2.sh        # 120k context
+N_CPU_MOE=40 ./qwen4-unsloth-v2.sh                   # safer, less GPU pressure
+DRAFTER=1 ./qwen4-unsloth-v2.sh                      # + MTP speculative decoding
+AUTO_DOWNLOAD=0 ./qwen4-unsloth-v2.sh                # download nothing, only report what is missing
+PORT=8090 ./qwen4-unsloth-v2.sh                      # different port
 ```
 
-Para parar: `Ctrl-C` ou `docker rm -f qwen4-unsloth`.
+Messages printed by the script are in Portuguese.
+
+To stop it: `Ctrl-C` or `docker rm -f qwen4-unsloth`.
 
 ---
 
-## Variáveis de configuração
+## Configuration variables
 
-| Variável | Padrão | O que faz |
+| Variable | Default | What it does |
 |---|---|---|
-| `MODEL_DIR` | `$HOME/ai_models` | Pasta dos `.gguf` (montada no container como `/models`, só leitura) |
-| `REPO` | `unsloth/Qwen4-35B-A3B-GGUF` | Repo do Hugging Face |
-| `QUANT` | `UD-IQ2_XXS` | Quant a usar ou baixar ([lista](#quants-disponíveis)) |
-| `MODEL` | `Qwen4-35B-A3B-${QUANT}-00001-of-00002.gguf` | Arquivo do shard 1 |
-| `CTX` | `102400` | Tamanho do contexto (`-c`) |
-| `N_CPU_MOE` | depende do quant (36 no padrão) | Camadas com experts na CPU |
-| `NGL` | `99` | Camadas na GPU (`-ngl`) |
-| `UB` | `2048` | Micro-batch (`-ub`): maior deixa o prefill mais rápido e gasta mais VRAM |
-| `THREADS` | `4` | Threads de geração (`-t`) |
-| `THREADS_BATCH` | `8` | Threads de prompt (`-tb`) |
-| `LOAD_MODE` | vazio (mmap) | `none` lê o modelo inteiro para a RAM |
-| `DRAFTER` | vazio | `1` usa o MTP da Unsloth; ou um caminho relativo a `MODEL_DIR` |
-| `AUTO_DOWNLOAD` | `1` | `0` não baixa nada |
-| `HF_TOKEN` | vazio | Só para repos com acesso restrito |
-| `HF_BASE` | `https://huggingface.co` | Espelho do HF, se precisar |
-| `NAME` | `qwen4-unsloth` | Nome do container |
-| `PORT` | `8080` | Porta no host |
-| `IMAGE` | `ghcr.io/ggml-org/llama.cpp:server-cuda` | Imagem do llama.cpp |
+| `MODEL_DIR` | `$HOME/ai_models` | Folder with the `.gguf` files (mounted read-only in the container as `/models`) |
+| `REPO` | `unsloth/Qwen4-35B-A3B-GGUF` | Hugging Face repo |
+| `QUANT` | `UD-IQ2_XXS` | Quant to use or download ([list](#available-quants)) |
+| `MODEL` | `Qwen4-35B-A3B-${QUANT}-00001-of-00002.gguf` | First shard file name |
+| `CTX` | `102400` | Context size (`-c`) |
+| `N_CPU_MOE` | depends on the quant (36 by default) | Layers whose experts stay on the CPU |
+| `NGL` | `99` | Layers on the GPU (`-ngl`) |
+| `UB` | `2048` | Micro-batch (`-ub`): bigger means faster prefill and more VRAM |
+| `THREADS` | `4` | Generation threads (`-t`) |
+| `THREADS_BATCH` | `8` | Prompt threads (`-tb`) |
+| `LOAD_MODE` | empty (mmap) | `none` loads the whole model into RAM |
+| `DRAFTER` | empty | `1` uses Unsloth's MTP drafter, or a path relative to `MODEL_DIR` |
+| `AUTO_DOWNLOAD` | `1` | `0` downloads nothing |
+| `HF_TOKEN` | empty | Only needed for gated repos |
+| `HF_BASE` | `https://huggingface.co` | HF mirror, if you need one |
+| `NAME` | `qwen4-unsloth` | Container name |
+| `PORT` | `8080` | Host port |
+| `IMAGE` | `ghcr.io/ggml-org/llama.cpp:server-cuda` | llama.cpp image |
 
 ---
 
-## Quants disponíveis
+## Available quants
 
-Tamanho total (2 shards, PLE incluso) e `--n-cpu-moe` padrão calibrado para 100k:
+Total size (2 shards, PLE included) and the default `--n-cpu-moe`, tuned for 100k:
 
-| Quant | Tamanho | `N_CPU_MOE` padrão | Cabe em 31 GB? |
+| Quant | Size | Default `N_CPU_MOE` | Fits in 31 GB? |
 |---|---:|---:|---|
-| UD-IQ1_S | 21,3 GB | 32 | sim, mas a qualidade é baixa |
-| UD-IQ1_M | 22,4 GB | 34 | sim, mas a qualidade é baixa |
-| **UD-IQ2_XXS** | **23,4 GB** | **36** ✅ medido | **sim (padrão)** |
-| UD-IQ2_XS | 24,5 GB | 38 | sim, mais apertado |
-| UD-IQ2_S | 25,5 GB | 40 | sim |
-| UD-IQ2_M | 26,6 GB | 42 | sim |
-| UD-Q2_K_XL | 27,7 GB | 46 | no limite, exige fechar tudo |
-| UD-IQ3_XXS | 28,7 GB | 50 | não, com o desktop aberto |
-| UD-IQ3_S | 29,8 GB | 54 | não |
-| UD-Q4_K_M | 35,2 GB | — | não |
+| UD-IQ1_S | 21.3 GB | 32 | yes, but low quality |
+| UD-IQ1_M | 22.4 GB | 34 | yes, but low quality |
+| **UD-IQ2_XXS** | **23.4 GB** | **36** ✅ measured | **yes (default)** |
+| UD-IQ2_XS | 24.5 GB | 38 | yes, tighter |
+| UD-IQ2_S | 25.5 GB | 40 | yes |
+| UD-IQ2_M | 26.6 GB | 42 | yes |
+| UD-Q2_K_XL | 27.7 GB | 46 | borderline, close everything else |
+| UD-IQ3_XXS | 28.7 GB | 50 | not with a desktop running |
+| UD-IQ3_S | 29.8 GB | 54 | no |
+| UD-Q4_K_M | 35.2 GB | — | no |
 
-> Só o **UD-IQ2_XXS** foi validado em hardware. Os outros valores de `N_CPU_MOE` são estimativas conservadoras (v1 − 6). Ao trocar de quant ou de contexto, acompanhe a VRAM com `watch -n1 nvidia-smi` no primeiro uso.
+> Only **UD-IQ2_XXS** has been tested on real hardware. The other `N_CPU_MOE` values are conservative estimates (v1 − 6). When you change the quant or the context, watch VRAM with `watch -n1 nvidia-smi` on the first run.
 
 ---
 
-## Parâmetros passados ao llama-server
+## llama-server arguments
 
 ```bash
 -m /models/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf
 --alias qwen4-35b-a3b-ud-iq2_xxs
---jinja                                   # chat template do próprio GGUF
--ngl 99                                   # tudo na GPU...
---n-cpu-moe 36                            # ...menos os experts de 36 camadas
--c 102400                                 # 100k de contexto
--np 1                                     # 1 slot (o contexto inteiro para uma conversa)
--b 4096 -ub 2048                          # batch lógico / físico
--t 4 -tb 8                                # threads geração / prompt
+--jinja                                   # chat template from the GGUF itself
+-ngl 99                                   # everything on the GPU...
+--n-cpu-moe 36                            # ...except the experts of 36 layers
+-c 102400                                 # 100k context
+-np 1                                     # 1 slot (the whole context for one conversation)
+-b 4096 -ub 2048                          # logical / physical batch
+-t 4 -tb 8                                # generation / prompt threads
 -fa on                                    # flash attention
--ctk q8_0 -ctv q8_0                       # KV cache quantizado
---cache-ram 4096                          # 4 GB de cache de prompt na RAM
+-ctk q8_0 -ctv q8_0                       # quantized KV cache
+--cache-ram 4096                          # 4 GB prompt cache in RAM
 --chat-template-kwargs '{"reasoning_effort":"low"}'
 --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0
 --host 0.0.0.0 --port 8080
 ```
 
-Com `DRAFTER=1`, entra também:
+With `DRAFTER=1` it also adds:
 
 ```bash
 -md /models/MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf --spec-type draft-mtp --spec-draft-n-max 3
 ```
 
-O container roda com `--gpus all --ulimit memlock=-1:-1 --init --rm`.
+The container runs with `--gpus all --ulimit memlock=-1:-1 --init --rm`.
 
 ---
 
 ## Benchmarks
 
-Todos na máquina de teste, com UD-IQ2_XXS e o servidor já aquecido.
+All on the test machine, with UD-IQ2_XXS and a warmed-up server.
 
-### Geração (decode), 100k de contexto, `-t 4 -tb 8`
+### Generation (decode), 100k context, `-t 4 -tb 8`
 
-| `--n-cpu-moe` | Geração | VRAM no pico |
+| `--n-cpu-moe` | Generation | Peak VRAM |
 |---:|---:|---:|
-| 42 (v1) | ~18,2 t/s | — |
-| 40 | 18,2 t/s | — |
-| **36** | **20,4 t/s** | **5 646 MiB** |
-| 35 | OOM no warm-up | — |
+| 42 (v1) | ~18.2 t/s | — |
+| 40 | 18.2 t/s | — |
+| **36** | **20.4 t/s** | **5,646 MiB** |
+| 35 | OOM during warm-up | — |
 
-`-t 8` não ajuda: a geração usa ~3,2 dos 8 cores e é limitada pela **banda de memória**, não pelo número de threads.
+`-t 8` does not help: generation uses ~3.2 of the 8 cores and is limited by **memory bandwidth**, not by thread count.
 
-### Prefill × contexto × `-ub` (v1, prompt de ~1,4k tokens)
+### Prefill × context × `-ub` (v1, ~1.4k-token prompt)
 
-| Contexto | `-ub` | Prefill | VRAM |
+| Context | `-ub` | Prefill | VRAM |
 |---:|---:|---:|---:|
-| 204 800 | 512 | 155,0 tok/s | 5 418 MiB |
-| 184 320 | 1024 | 174,7 tok/s | 5 476 MiB |
-| 147 456 | 2048 | 194,5 tok/s | 5 402 MiB |
-| 65 536 | 4096 | 200,2 tok/s | 4 174 MiB |
+| 204,800 | 512 | 155.0 tok/s | 5,418 MiB |
+| 184,320 | 1024 | 174.7 tok/s | 5,476 MiB |
+| 147,456 | 2048 | 194.5 tok/s | 5,402 MiB |
+| 65,536 | 4096 | 200.2 tok/s | 4,174 MiB |
 
-O prefill é limitado pela GPU (97% de uso, ~1 núcleo de CPU), e o teto nesta placa fica em torno de 200 tok/s em prompts curtos. Acima de ~5 600 MiB usados, a requisição estoura.
+Prefill is GPU-bound (97% GPU usage, ~1 CPU core), and on this card it tops out around 200 tok/s for short prompts. Above ~5,600 MiB in use, requests run out of memory.
 
-Na v2 (100k, `-ub 2048`), com prompt de ~3k tokens: **~237–240 tok/s**.
+On v2 (100k, `-ub 2048`), with a ~3k-token prompt: **~237–240 tok/s**.
 
-### Tempo de prefill de um prompt cheio
+### Prefill time for a full prompt
 
-Custo por token ≈ `4,5 ms + 1,7e-7 s × N` (N = tokens já no contexto):
+Cost per token ≈ `4.5 ms + 1.7e-7 s × N` (N = tokens already in context):
 
-| Contexto cheio | Tempo de prefill |
+| Full context | Prefill time |
 |---:|---:|
 | 32k | ~4 min |
 | 100k | ~22 min |
@@ -255,28 +259,28 @@ Custo por token ≈ `4,5 ms + 1,7e-7 s × N` (N = tokens já no contexto):
 
 ---
 
-## Testando a API
+## Testing the API
 
 ```bash
 curl http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "qwen4-35b-a3b-ud-iq2_xxs",
-    "messages": [{"role": "user", "content": "Explique MoE em 3 frases."}]
+    "messages": [{"role": "user", "content": "Explain MoE in 3 sentences."}]
   }'
 ```
 
-Funciona com qualquer cliente OpenAI. Use `base_url = http://localhost:8080/v1` e qualquer string como API key.
+Any OpenAI client works. Set `base_url = http://localhost:8080/v1` and use any string as the API key.
 
 ---
 
-## Problemas comuns
+## Troubleshooting
 
-| Sintoma | Causa / solução |
+| Symptom | Cause / fix |
 |---|---|
-| OOM / `cudaMalloc failed` na carga ou no warm-up | Suba o `N_CPU_MOE` (ex.: 38 ou 40) ou reduza o `CTX` |
-| A primeira requisição depois do boot demora ~2 min | É o warm-up do backend CUDA, não o disco. As seguintes saem na velocidade normal |
-| `request (N tokens) exceeds the available context size` | O prompt mais o espaço da resposta passou do `CTX`. Corte o prompt ou suba o `CTX` |
-| Máquina travando, disco a 100% | Pouca RAM livre, e sem swap o mmap fica relendo o disco o tempo todo. Feche o que estiver rodando ou use um quant menor |
-| Erro ao carregar o modelo (arquitetura desconhecida) | A imagem local está velha. Rode `docker pull ghcr.io/ggml-org/llama.cpp:server-cuda` |
-| Download caiu no meio | Rode o script de novo. O `curl --continue-at -` retoma de onde parou |
+| OOM / `cudaMalloc failed` while loading or during warm-up | Raise `N_CPU_MOE` (e.g. 38 or 40) or lower `CTX` |
+| First request after boot takes ~2 min | That is the CUDA backend warming up, not the disk. Later requests run at normal speed |
+| `request (N tokens) exceeds the available context size` | The prompt plus room for the reply is larger than `CTX`. Shorten the prompt or raise `CTX` |
+| Machine freezing, disk at 100% | Not enough free RAM, and with no swap mmap keeps re-reading the disk. Close other programs or use a smaller quant |
+| Model fails to load (unknown architecture) | Your local image is outdated. Run `docker pull ghcr.io/ggml-org/llama.cpp:server-cuda` |
+| Download stopped halfway | Run the script again. `curl --continue-at -` resumes where it left off |
